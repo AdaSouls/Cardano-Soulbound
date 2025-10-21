@@ -1,5 +1,4 @@
 use aiken/hash.{Blake2b_224, Hash}
-use aiken/time.{PosixTime}
 use aiken/transaction/credential.{Credential, VerificationKey}
 
 pub type DatumMetadata {
@@ -39,14 +38,14 @@ pub type ScriptType {
 pub type NativeScript {
   ntype: ScriptType,
   keyHash: Option<VerificationKeyHash>,
-  slot: Option<PosixTime>,
+  slot: Option<Int>,
   require: Option<Int>,
 }
 
 pub type Policy {
   pType: ScriptType,
   pKeyHash: Option<VerificationKeyHash>,
-  pSlot: Option<PosixTime>,
+  pSlot: Option<Int>,
   pRequire: Option<Int>,
   scripts: Option<List<NativeScript>>,
 }

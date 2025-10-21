@@ -33,11 +33,11 @@ pub fn mint_validator(
     Mint(msg) -> {
       expect msg == "Issued"
       // TODO: allow multiple tokens mint/burn at once
-      expect [(asset_name, amount)] =
+      expect [Pair(asset_name, amount)] =
         mint
           |> value.from_minted_value
           |> value.tokens(policy_id)
-          |> dict.to_list()
+          |> dict.to_pairs()
       // Token must go to locking address
       expect Some(output) =
         list.find(
@@ -51,10 +51,10 @@ pub fn mint_validator(
           },
         )
       let Output { value: val, datum, .. } = output
-      expect [(token_name, token_amount)] =
+      expect [Pair(token_name, token_amount)] =
         val
           |> value.tokens(policy_id)
-          |> dict.to_list()
+          |> dict.to_pairs()
       (asset_name == token_name)? && (amount == token_amount)? && amount == 1 && when
         datum
       is {
