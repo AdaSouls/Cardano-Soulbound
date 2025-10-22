@@ -7,10 +7,24 @@ pub type DatumMetadata {
   extra: Option<Data>,
 }
 
+pub type RecoveryConfig {
+  guardians: List<VerificationKeyHash>,
+  threshold: Int,
+  recovery_timelock: Int,
+}
+
+pub type RecoveryState {
+  pending_beneficiary: Option<VerificationKeyHash>,
+  initiated_at: Option<Int>,
+  approvals: List<VerificationKeyHash>,
+}
+
 pub type DatumData {
   beneficiary: VerificationKeyHash,
   status: ByteArray,
   metadata: DatumMetadata,
+  recovery_config: Option<RecoveryConfig>,
+  recovery_state: Option<RecoveryState>,
 }
 
 pub type RedeemerData {
@@ -21,6 +35,9 @@ pub type RedeemerData {
 pub type ClaimRedeemerData {
   ClaimToken
   BurnToken
+  InitiateRecovery { new_beneficiary: VerificationKeyHash, guardian_approvals: List<VerificationKeyHash> }
+  CancelRecovery
+  ExecuteRecovery
 }
 
 pub type VerificationKeyHash =

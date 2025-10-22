@@ -8,8 +8,9 @@ use aiken/transaction.{
 use aiken/transaction/credential.{Address, Credential, ScriptCredential}
 use aiken/transaction/value.{without_lovelace}
 use soulbound/types.{
-  After, All, Any, AtLeast, Before, Burn, BurnToken, ClaimRedeemerData,
-  ClaimToken, DatumData, Mint, NativeScript, Policy, RedeemerData, Sig,
+  After, All, Any, AtLeast, Before, Burn, BurnToken, CancelRecovery,
+  ClaimRedeemerData, ClaimToken, DatumData, ExecuteRecovery, InitiateRecovery,
+  Mint, NativeScript, Policy, RecoveryConfig, RecoveryState, RedeemerData, Sig,
   VerificationKeyHash,
 }
 
@@ -86,6 +87,16 @@ pub fn redeem_validator(
   ctx: ScriptContext,
 ) -> Bool {
   when redeemer is {
+    InitiateRecovery(new_beneficiary, guardian_approvals) -> {
+      handle_initiate_recovery(
+        datum,
+        new_beneficiary,
+        guardian_approvals,
+        ctx,
+      )
+    }
+    CancelRecovery -> handle_cancel_recovery(datum, ctx)
+    ExecuteRecovery -> handle_execute_recovery(datum, ctx)
     ClaimToken -> {
       let DatumData { status, beneficiary, .. }: DatumData = datum
       if status != "Issued" {
@@ -234,4 +245,195 @@ fn check_policy_script(
 fn check_datum(data: Data, msg: ByteArray) -> Bool {
   expect DatumData { status, .. }: DatumData = data
   status == msg
+}
+
+// Recovery functions
+
+fn handle_initiate_recovery(
+  datum: DatumData,
+  new_beneficiary: VerificationKeyHash,
+  guardian_approvals: List<VerificationKeyHash>,
+  ctx: ScriptContext,
+) -> Bool {
+  let DatumData { recovery_config, recovery_state, .. } = datum
+  
+  // Must have recovery config set
+  expect Some(RecoveryConfig { guardians, threshold, recovery_timelock: _ }) =
+    recovery_config
+  
+  // No pending recovery already
+  expect None = recovery_state
+  
+  // Verify guardian approvals
+  let valid_approvals =
+    list.filter(
+      guardian_approvals,
+      fn(approval) { list.has(guardians, approval) },
+    )
+  
+  // Check all approvers signed the transaction
+  let all_signed =
+    list.all(
+      valid_approvals,
+      fn(guardian) {
+        list.has(ctx.transaction.extra_signatories, guardian)
+      },
+    )
+  
+  // Must meet threshold
+  let threshold_met = list.length(valid_approvals) >= threshold
+  
+  // Get current time
+  expect interval.Finite(lower_bound) =
+    ctx.transaction.validity_range.lower_bound.bound_type
+  
+  // Verify output
+  let ScriptContext { transaction, purpose } = ctx
+  expect Spend(my_output_reference) = purpose
+  expect Some(input) = transaction.inputs |> find_input(my_output_reference)
+  let Output { address, .. } = input.output
+  let Address { payment_credential, .. } = address
+  expect ScriptCredential(script_hash) = payment_credential
+  expect [output] = find_script_outputs(transaction.outputs, script_hash)
+  let Output { value: new_value, datum: new_datum, .. } = output
+  
+  // Create new recovery state
+  let new_recovery_state =
+    Some(
+      RecoveryState {
+        pending_beneficiary: Some(new_beneficiary),
+        initiated_at: Some(lower_bound),
+        approvals: valid_approvals,
+      },
+    )
+  
+  let expected_datum =
+    DatumData { ..datum, recovery_state: new_recovery_state }
+  
+  // Verify value unchanged (except lovelace)
+  let value_unchanged =
+    without_lovelace(input.output.value) == without_lovelace(new_value)
+  
+  // Verify new datum
+  let datum_correct = when new_datum is {
+    InlineDatum(data) -> {
+      expect output_data: DatumData = data
+      output_data == expected_datum
+    }
+    DatumHash(hash) -> {
+      expect Some(data) = find_datum([output], dict.new(), hash)
+      expect output_data: DatumData = data
+      output_data == expected_datum
+    }
+    _ -> False
+  }
+  
+  all_signed && threshold_met && value_unchanged && datum_correct
+}
+
+fn handle_cancel_recovery(datum: DatumData, ctx: ScriptContext) -> Bool {
+  let DatumData { beneficiary, recovery_state, .. } = datum
+  
+  // Must have pending recovery
+  expect Some(_) = recovery_state
+  
+  // Must be signed by current beneficiary
+  let signed_by_beneficiary =
+    list.has(ctx.transaction.extra_signatories, beneficiary)
+  
+  // Verify output
+  let ScriptContext { transaction, purpose } = ctx
+  expect Spend(my_output_reference) = purpose
+  expect Some(input) = transaction.inputs |> find_input(my_output_reference)
+  let Output { address, .. } = input.output
+  let Address { payment_credential, .. } = address
+  expect ScriptCredential(script_hash) = payment_credential
+  expect [output] = find_script_outputs(transaction.outputs, script_hash)
+  let Output { value: new_value, datum: new_datum, .. } = output
+  
+  // Clear recovery state
+  let expected_datum = DatumData { ..datum, recovery_state: None }
+  
+  // Verify value unchanged
+  let value_unchanged =
+    without_lovelace(input.output.value) == without_lovelace(new_value)
+  
+  // Verify new datum
+  let datum_correct = when new_datum is {
+    InlineDatum(data) -> {
+      expect output_data: DatumData = data
+      output_data == expected_datum
+    }
+    DatumHash(hash) -> {
+      expect Some(data) = find_datum([output], dict.new(), hash)
+      expect output_data: DatumData = data
+      output_data == expected_datum
+    }
+    _ -> False
+  }
+  
+  signed_by_beneficiary && value_unchanged && datum_correct
+}
+
+fn handle_execute_recovery(datum: DatumData, ctx: ScriptContext) -> Bool {
+  let DatumData { recovery_config, recovery_state, .. } = datum
+  
+  // Must have recovery config and state
+  expect Some(RecoveryConfig { recovery_timelock, .. }) = recovery_config
+  expect Some(RecoveryState { pending_beneficiary, initiated_at, approvals }) =
+    recovery_state
+  expect Some(new_beneficiary) = pending_beneficiary
+  expect Some(recovery_start_time) = initiated_at
+  
+  // Get current time and verify timelock passed
+  expect interval.Finite(current_time) =
+    ctx.transaction.validity_range.lower_bound.bound_type
+  let timelock_passed = current_time >= recovery_start_time + recovery_timelock
+  
+  // At least one guardian must sign the execution
+  let guardian_signed =
+    list.any(
+      approvals,
+      fn(guardian) {
+        list.has(ctx.transaction.extra_signatories, guardian)
+      },
+    )
+  
+  // Verify output
+  let ScriptContext { transaction, purpose } = ctx
+  expect Spend(my_output_reference) = purpose
+  expect Some(input) = transaction.inputs |> find_input(my_output_reference)
+  let Output { address, .. } = input.output
+  let Address { payment_credential, .. } = address
+  expect ScriptCredential(script_hash) = payment_credential
+  expect [output] = find_script_outputs(transaction.outputs, script_hash)
+  let Output { value: new_value, datum: new_datum, .. } = output
+  
+  // Transfer beneficiary and clear recovery state
+  let expected_datum =
+    DatumData {
+      ..datum,
+      beneficiary: new_beneficiary,
+      recovery_state: None,
+    }
+  
+  // Verify value unchanged
+  let value_unchanged =
+    without_lovelace(input.output.value) == without_lovelace(new_value)
+  
+  // Verify new datum
+  let datum_correct = when new_datum is {
+    InlineDatum(data) -> {
+      expect output_data: DatumData = data
+      output_data == expected_datum
+    }
+    DatumHash(hash) -> {
+      expect Some(data) = find_datum([output], dict.new(), hash)
+      expect output_data: DatumData = data
+      output_data == expected_datum
+    }
+    _ -> False
+  }
+  
+  timelock_passed && guardian_signed && value_unchanged && datum_correct
 }

@@ -6,6 +6,35 @@ Normal flow starts with the mint of a token, which will have declared the `benef
 
 Smart Contracts code is based on Aiken (`aiken-lang/stdlib v1.7.0`) and are parameterized, meaning you will need to specify the policy restrictions for your collection, which will effectively create the unique policy id for it. See the offchain section for more details.
 
+## 🔐 Wallet Recovery Feature
+
+**New!** Soulbound tokens now support a secure **social recovery** mechanism to prevent permanent loss if you lose access to your wallet. This is essential for reputation-based systems where tokens hold significant value.
+
+### Key Features
+- **Guardian System**: Designate 1-5 trusted recovery addresses
+- **Multi-Signature**: Requires M-of-N guardian approvals (e.g., 2 of 3)
+- **Time-lock Protection**: 7-day challenge period before recovery executes
+- **Cancellation**: Original owner can cancel fraudulent recovery attempts
+- **Non-transferable**: Only the beneficiary changes, token stays soulbound
+
+### Quick Start
+
+```bash
+# Mint token with recovery guardians
+deno run --allow-all src/mint-with-recovery.ts
+
+# If wallet is lost, guardians initiate recovery
+deno run --allow-all src/initiate-recovery.ts
+
+# After 7-day time-lock, execute recovery
+deno run --allow-all src/execute-recovery.ts
+
+# Cancel unauthorized recovery (if you still have access)
+deno run --allow-all src/cancel-recovery.ts
+```
+
+📖 **[Read the full Recovery Documentation](./RECOVERY.md)** for detailed setup, security analysis, and best practices.
+
 ## Building
 
 ```sh

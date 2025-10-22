@@ -90,10 +90,34 @@ export const MintRedeemer = MintRedeemerSchema as unknown as MintRedeemer;
 
 const ClaimRedeemerSchema = Data.Enum([
   Data.Literal("ClaimToken"),
-  Data.Literal("BurnToken")
+  Data.Literal("BurnToken"),
+  Data.Object({
+    InitiateRecovery: Data.Object({
+      new_beneficiary: Data.Bytes({ minLength: 28, maxLength: 28 }),
+      guardian_approvals: Data.Array(Data.Bytes({ minLength: 28, maxLength: 28 }))
+    })
+  }),
+  Data.Literal("CancelRecovery"),
+  Data.Literal("ExecuteRecovery")
 ]);
 export type ClaimRedeemer = Data.Static<typeof ClaimRedeemerSchema>;
 export const ClaimRedeemer = ClaimRedeemerSchema as unknown as ClaimRedeemer;
+
+const RecoveryConfigSchema = Data.Object({
+  guardians: Data.Array(Data.Bytes({ minLength: 28, maxLength: 28 })),
+  threshold: Data.Integer(),
+  recovery_timelock: Data.Integer()
+});
+export type RecoveryConfig = Data.Static<typeof RecoveryConfigSchema>;
+export const RecoveryConfig = RecoveryConfigSchema as unknown as RecoveryConfig;
+
+const RecoveryStateSchema = Data.Object({
+  pending_beneficiary: Data.Nullable(Data.Bytes({ minLength: 28, maxLength: 28 })),
+  initiated_at: Data.Nullable(Data.Integer()),
+  approvals: Data.Array(Data.Bytes({ minLength: 28, maxLength: 28 }))
+});
+export type RecoveryState = Data.Static<typeof RecoveryStateSchema>;
+export const RecoveryState = RecoveryStateSchema as unknown as RecoveryState;
 
 const DatumMetadataSchema = Data.Object({
   beneficiary: Data.Bytes(),
@@ -103,6 +127,8 @@ const DatumMetadataSchema = Data.Object({
     version: Data.Integer(),
     extra: Data.Nullable(Data.Any())
   }),
+  recovery_config: Data.Nullable(RecoveryConfigSchema),
+  recovery_state: Data.Nullable(RecoveryStateSchema)
 });
 export type DatumMetadata = Data.Static<typeof DatumMetadataSchema>;
 export const DatumMetadata = DatumMetadataSchema as unknown as DatumMetadata;
